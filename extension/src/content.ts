@@ -13,6 +13,10 @@ let uiButton: HTMLButtonElement | null = null;
 let uiLiveRegion: HTMLElement | null = null;
 let uiState: "idle" | "loading" | "done" = "idle";
 let uiLiveKey: string | null = null;
+// The URL the currently injected button/live region belongs to. Reddit is an SPA:
+// navigation rewrites location.href without reloading the document, so this is how
+// we tell "same page" from "navigated away" and wipe stale UI on navigation - PreYem
+let uiUrl = "";
 
 function setLiveUiText(key: string | null) {
   uiLiveKey = key;
@@ -103,6 +107,31 @@ function scrapePost(): SummarizeRequest | null {
 const ANCHOR_GRACE_PERIOD_MS = 5000;
 let anchorWaitUrl = "";
 let anchorWaitStartedAt = 0;
+
+// Removes every injected button/live region from the document and resets module
+// state. Called when the URL changes: the old page's button is stale — leaving it
+// in the DOM is what stuck buttons onto feed cards after back-navigation - PreYem
+function removeInjectedUi() {
+  document.querySelectorAll(".rs-btn, .rs-live-region").forEach((el) => el.remove());
+  uiButton = null;
+  uiLiveRegion = null;
+  uiState = "idle";
+  uiLiveKey = null;
+  lastRepaintKey = null;
+}
+
+// Navigation handling: cancel any in-flight call that belongs to a page we left, and
+// wipe stale UI when the URL no longer matches the page the UI was injected on. Also
+// resets the anchor grace timer so a freshly loaded page gets a fresh wait - PreYem
+function handleNavigation() {
+  cancelStaleCall();
+  if (window.location.href !== uiUrl) {
+    removeInjectedUi();
+    uiUrl = "";
+    anchorWaitUrl = "";
+    anchorWaitStartedAt = 0;
+  }
+}
 
 // Injects the AI Summary button + a polite live region before refChild inside insertParent - PreYem
 function inject(insertParent: Element, refChild: Node | null) {
@@ -269,6 +298,9 @@ function inject(insertParent: Element, refChild: Node | null) {
 
   insertParent.insertBefore(injectedSummaryButton, refChild);
   insertParent.insertBefore(liveRegion, refChild);
+  // The injected UI now belongs to this URL; handleNavigation uses it to detect when
+  // we've navigated away and must wipe it - PreYem
+  uiUrl = window.location.href;
 }
 
 // Post page: try to inject the button, waiting for the anchor via observer callbacks - PreYem
@@ -281,17 +313,43 @@ function tryInject() {
   if (!window.location.pathname.includes("/comments/")) return;
   if (document.querySelector(".rs-btn")) return;
 
-  // Feed pages still get no button (pathname guard) - PreYem
-  if (!window.location.pathname.includes("/comments/")) return;
-
-  const postEl = document.querySelector("shreddit-post");
-  if (!postEl) return;
-
   // #23 guard replaced (#27): any /r/<sub>/comments/<...> URL qualifies as a post page,
   // including comment deep links (/r/<sub>/comments/<id>/<slug>/<commentId>/?context=3) that
   // the old permalink-prefix check rejected. Profile comment feeds (/u/<user>/comments/,
   // /users/...) still get no button because the first path segment must be exactly "r" - PreYem
   if (!/\/r\/[^/]+\/comments\//i.test(window.location.pathname)) return;
+
+  // Readiness gate (fix: button appeared on click, before the post page loaded): Reddit's
+  // SPA rewrites the URL the instant a post link is clicked, but the old DOM is still on
+  // the page while the new one loads. Injecting on the URL change alone puts the button
+  // on a feed card (or on the previous post page) before the target post view exists.
+  // A feed/transition DOM carries many shreddit-post cards and no shreddit-comment tree;
+  // a loaded post page shows the post with its comments (or is the sole post). So:
+  //   1. never inject while the document still looks like a feed;
+  //   2. only inject on the shreddit-post this URL is actually about - PreYem
+  const posts = Array.from(document.querySelectorAll("shreddit-post"));
+  if (!posts.length) return;
+
+  const hasComments = !!document.querySelector("shreddit-comment");
+  if (!hasComments && posts.length > 1) return; // old feed still present mid-transition
+
+  const match = window.location.pathname.match(/\/comments\/([^/?#]+)/);
+  const postId = match ? match[1] : "";
+  let postEl: Element | undefined;
+  if (postId) {
+    postEl = posts.find(
+      (p) => {
+        const perm = p.getAttribute("permalink") || "";
+        const id = p.getAttribute("id") || p.getAttribute("name") || "";
+        return perm.includes("/comments/" + postId) || id === postId || id === "t3_" + postId;
+      },
+    );
+    // The URL's post isn't rendered yet (an older post page is still showing): wait - PreYem
+    if (!postEl) return;
+  } else {
+    postEl = posts[0];
+  }
+  if (!postEl) return; // TS narrowing guard (posts[0] may be undefined under strict indexing)
 
   // Primary anchor: the ... overflow menu, button injected right next to it - PreYem
   const overflowMenu = postEl.querySelector("shreddit-post-overflow-menu");
@@ -329,10 +387,18 @@ tryInject();
 // #20 cancellation: a URL change mid-flight means the running call belongs to a post we
 // left (or back-nav happened), so CANCEL aborts it before re-checking the anchor - PreYem
 new MutationObserver(() => {
-  cancelStaleCall();
+  handleNavigation();
   repaintUiButton();
   tryInject();
 }).observe(document.body, { childList: true, subtree: true });
+
+// Back/forward navigation fires popstate; it's the earliest cleanup signal (before the
+// new view swaps in), complementing the mutation-driven SPA navigation detection - PreYem
+window.addEventListener("popstate", () => {
+  handleNavigation();
+  repaintUiButton();
+  tryInject();
+});
 
 // Tab close / unload / back-navigation away: pagehide is the last moment where messaging
 // still works, so abort any in-flight fetch there (the service worker itself survives the

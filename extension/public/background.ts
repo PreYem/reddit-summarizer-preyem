@@ -62,7 +62,7 @@ class RequestError extends Error {
 // LAN fix: an endpoint without a scheme ("localhost:8080/v1") is not a valid fetch URL;
 // prepend http:// so stored/legacy settings still produce a usable request URL. Values that
 // already carry a scheme:// are left untouched. - PreYem
-function normalizeEndpoint(value: string | undefined) {
+function normalizeEndpointUrl(value: string | undefined) {
   const trimmed = (value || "").trim();
   if (!trimmed) return "";
   if (/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(trimmed)) return trimmed;
@@ -73,7 +73,7 @@ function endpointBase(settings: LlmSettings) {
   if (settings.mode === "api" && settings.provider !== "other") {
     return settings.provider === "anthropic" ? "https://api.anthropic.com/v1" : "https://api.openai.com/v1";
   }
-  return normalizeEndpoint(settings.endpoint).replace(/\/+$/, "");
+  return normalizeEndpointUrl(settings.endpoint).replace(/\/+$/, "");
 }
 
 function kindOf(settings: LlmSettings) {

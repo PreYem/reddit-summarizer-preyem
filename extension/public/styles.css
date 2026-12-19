@@ -158,6 +158,7 @@
 
 .rs-modal-footer-links {
   display: flex;
+  flex-wrap: nowrap; /* icons must stay on one row even in a narrow modal */
   gap: 14px; /* was 12px, slightly more breathing room */
 }
 
@@ -165,6 +166,7 @@
   color: rgba(255, 255, 255, 0.25);
   display: flex;
   align-items: center;
+  flex-shrink: 0; /* never squeeze the icon links */
   transition: color 0.15s;
 }
 
@@ -175,6 +177,13 @@
 .rs-modal-footer-links svg {
   width: 18px; /* was 14px */
   height: 18px;
+}
+
+/* Portfolio logo image (replaces the old user SVG icon) */
+.rs-modal-footer-links img {
+  width: 18px;
+  height: 18px;
+  object-fit: contain;
 }
 
 .rs-modal-footer-links a:hover {

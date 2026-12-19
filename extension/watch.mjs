@@ -31,6 +31,12 @@ function copyPublicFiles(target) {
     copyFileSync(src, `${dist}/${iconPath}`);
   }
 
+  // The portfolio logo ships for popup/settings (relative src) and the injected summary
+  // modal (chrome.runtime.getURL), but no manifest entry references it - copy it explicitly,
+  // same as copy-public.mjs - PreYem
+  const logoSrc = "public/icons/yem_logo.png";
+  if (existsSync(logoSrc)) copyFileSync(logoSrc, `${dist}/icons/yem_logo.png`);
+
   console.log(`[watch] public files copied (${target})`);
 }
 

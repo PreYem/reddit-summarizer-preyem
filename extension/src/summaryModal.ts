@@ -11,13 +11,28 @@ import { isRtl, langName, reactionLabel, uiText } from "@shared/languages";
 // re-summarizes with the new settings instead of serving the stale cached modal - PreYem
 // #27: cache also keeps the scraped comment count so the localized "Based on N comments."
 // line survives cache replays - PreYem
-const summaryCache = new Map<string, { response: SummarizeResponse; elapsedMs: number; mode: string; settingsFingerprint: string; commentCount: number }>();
+const summaryCache = new Map<
+  string,
+  { response: SummarizeResponse; elapsedMs: number; mode: string; settingsFingerprint: string; commentCount: number }
+>();
 
-export function getCachedSummary(): { response: SummarizeResponse; elapsedMs: number; mode: string; settingsFingerprint: string; commentCount: number } | null {
+export function getCachedSummary(): {
+  response: SummarizeResponse;
+  elapsedMs: number;
+  mode: string;
+  settingsFingerprint: string;
+  commentCount: number;
+} | null {
   return summaryCache.get(window.location.href) ?? null;
 }
 
-export function setCachedSummary(summary: SummarizeResponse, elapsedMs: number, mode: string, settingsFingerprint: string, commentCount: number): void {
+export function setCachedSummary(
+  summary: SummarizeResponse,
+  elapsedMs: number,
+  mode: string,
+  settingsFingerprint: string,
+  commentCount: number,
+): void {
   summaryCache.set(window.location.href, { response: summary, elapsedMs, mode, settingsFingerprint, commentCount });
 }
 
@@ -39,6 +54,12 @@ function getRedditTheme(): "light" | "dark" {
 // --- Safe DOM builders for the footer icons (replaces the old footer.innerHTML template) ---
 const SVG_NS = "http://www.w3.org/2000/svg";
 
+// #logo-align: every footer icon (img or svg) is forced into the same square box so they
+// share one size and one center line. If the Y still looks a pixel or two high/low (because
+// the PNG has uneven transparent padding), tweak LOGO_OFFSET_Y (positive = moves down) - PreYem
+const ICON_SIZE = 15;
+const LOGO_OFFSET_Y = 0;
+
 type SvgShape = ["path" | "circle", Record<string, string>];
 
 function svgIcon(svgAttrs: Record<string, string>, shapes: SvgShape[]): SVGSVGElement {
@@ -52,14 +73,40 @@ function svgIcon(svgAttrs: Record<string, string>, shapes: SvgShape[]): SVGSVGEl
   return svg;
 }
 
-function footerLink(href: string, title: string, ariaLabel: string, icon: SVGElement): HTMLAnchorElement {
+function footerLink(href: string, title: string, ariaLabel: string, icon: HTMLElement | SVGElement): HTMLAnchorElement {
   const a = document.createElement("a");
   a.href = href;
   a.target = "_blank";
   a.rel = "noopener";
   a.title = title;
   a.setAttribute("aria-label", ariaLabel);
-  a.appendChild(icon);
+  // #logo-align: the anchor itself is a zero line-height flex box so no inline baseline /
+  // line-height gap can push one icon higher than another - PreYem
+  a.style.display = "inline-flex";
+  a.style.alignItems = "center";
+  a.style.justifyContent = "center";
+  a.style.lineHeight = "0";
+
+  // #logo-align: wrap the icon in a fixed-size flex container so img and svg icons align identically - PreYem
+  const wrapper = document.createElement("span");
+  wrapper.className = "rs-footer-icon-wrapper";
+  wrapper.style.display = "inline-flex";
+  wrapper.style.alignItems = "center";
+  wrapper.style.justifyContent = "center";
+  wrapper.style.width = `${ICON_SIZE}px`;
+  wrapper.style.height = `${ICON_SIZE}px`;
+  wrapper.style.lineHeight = "0";
+
+  // The icon fills the wrapper exactly, whatever its intrinsic size is
+  icon.style.display = "block";
+  icon.style.width = "100%";
+  icon.style.height = "100%";
+  icon.style.margin = "0";
+  icon.style.padding = "0";
+  if (icon instanceof HTMLImageElement) icon.style.objectFit = "contain";
+
+  wrapper.appendChild(icon);
+  a.appendChild(wrapper);
   return a;
 }
 
@@ -159,7 +206,14 @@ function buildBoldOpHandle(container: HTMLElement, text: string, author: string)
 }
 
 // Summary Modal - PreYem
-export function showModal(summary: SummarizeResponse, author: string, elapsedMs: number | null, mode: string | null, uiLanguage = "en", commentCount = 0) {
+export function showModal(
+  summary: SummarizeResponse,
+  author: string,
+  elapsedMs: number | null,
+  mode: string | null,
+  uiLanguage = "en",
+  commentCount = 0,
+) {
   document.querySelector(".rs-modal-backgroundOverlay")?.remove();
 
   const overlay = document.createElement("div");
@@ -265,33 +319,25 @@ export function showModal(summary: SummarizeResponse, author: string, elapsedMs:
   footerText.appendChild(modelSpan);
 
   const links = document.createElement("div");
+  // #logo-align: flex + align-items:center on the links container so all icons sit on one baseline - PreYem
   links.className = "rs-modal-footer-links";
+  links.style.display = "flex";
+  links.style.alignItems = "center";
+  links.style.gap = "8px";
 
-  links.appendChild(
-    footerLink(
-      "https://preyem.me/",
-      "Portfolio",
-      "Portfolio",
-      svgIcon(
-        {
-          xmlns: SVG_NS,
-          width: "24",
-          height: "24",
-          viewBox: "0 0 24 24",
-          fill: "none",
-          stroke: "currentColor",
-          "stroke-width": "2",
-          "stroke-linecap": "round",
-          "stroke-linejoin": "round",
-          class: "lucide lucide-user-icon lucide-user",
-        },
-        [
-          ["path", { d: "M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2" }],
-          ["circle", { cx: "12", cy: "7", r: "4" }],
-        ],
-      ),
-    ),
-  );
+  // Portfolio: the PreYem logo image. chrome.runtime.getURL + web_accessible_resources
+  // (manifest) so it loads inside Reddit's DOM. Built with DOM APIs only (no innerHTML)
+  // so Firefox/AMO linting passes - PreYem
+  const logoImg = document.createElement("img");
+  logoImg.src = chrome.runtime.getURL("icons/yem_logo.png");
+  logoImg.alt = "";
+  logoImg.className = "rs-footer-logo";
+  // #logo-align: intrinsic size matches the shared ICON_SIZE box; footerLink() then makes it
+  // fill the wrapper. LOGO_OFFSET_Y nudges the glyph if the PNG padding is uneven - PreYem
+  logoImg.width = ICON_SIZE;
+  logoImg.height = ICON_SIZE;
+  if (LOGO_OFFSET_Y) logoImg.style.transform = `translateY(${LOGO_OFFSET_Y}px)`;
+  links.appendChild(footerLink("https://preyem.me/", "Portfolio", "Portfolio", logoImg));
 
   links.appendChild(
     footerLink(
@@ -353,11 +399,7 @@ export function showModal(summary: SummarizeResponse, author: string, elapsedMs:
     addPart(null, uiText("en", "ft_summarize_by"));
     addPart(
       "rs-ft-label",
-      mode === "local"
-        ? uiText("en", "ft_label_local")
-        : mode === "api"
-          ? uiText("en", "ft_label_api")
-          : uiText("en", "ft_label_cloud"),
+      mode === "local" ? uiText("en", "ft_label_local") : mode === "api" ? uiText("en", "ft_label_api") : uiText("en", "ft_label_cloud"),
     );
     addPart(null, uiText("en", "ft_in"));
     addPart("rs-ft-time", formatElapsed(elapsedMs, "en"));
