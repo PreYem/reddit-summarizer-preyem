@@ -57,10 +57,21 @@ export class CancelledError extends Error {
   }
 }
 
+// LAN fix: an endpoint without a scheme ("localhost:8080/v1") is not a valid URL; prepend
+// http:// so legacy/scheme-less saved settings still validate. The background normalizes the
+// URL again when it builds the request, so this only gates validation here. - PreYem
+function normalizeEndpoint(value: string | undefined): string {
+  const trimmed = (value || "").trim();
+  if (!trimmed) return "";
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(trimmed)) return trimmed;
+  return "http://" + trimmed;
+}
+
 function isValidEndpoint(value: string | undefined): boolean {
-  if (!value) return false;
+  const normalized = normalizeEndpoint(value);
+  if (!normalized) return false;
   try {
-    const url = new URL(value);
+    const url = new URL(normalized);
     return url.protocol === "http:" || url.protocol === "https:";
   } catch {
     return false;

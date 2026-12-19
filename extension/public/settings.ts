@@ -173,10 +173,23 @@ function setStatus(kind: string, text: string) {
   statusLine.className = "text-[11.5px] leading-normal " + colors[kind];
 }
 
+// LAN fix: an endpoint typed without a scheme ("localhost:8080/v1", "192.168.11.101:8080/v1")
+// is not a valid URL — new URL() reads "localhost:" as the protocol, so validation fails and
+// the user gets a confusing "not a valid endpoint" message. Prepend http:// whenever the value
+// carries no scheme:// so localhost/LAN hosts work with or without the typed scheme. Values
+// that already have a scheme (http://, https://, or any other scheme://) are left untouched.
+function normalizeEndpoint(value: string | null | undefined) {
+  const trimmed = (value || "").trim();
+  if (!trimmed) return "";
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(trimmed)) return trimmed;
+  return "http://" + trimmed;
+}
+
 function isValidEndpoint(value: string | null) {
-  if (!value) return false;
+  const normalized = normalizeEndpoint(value);
+  if (!normalized) return false;
   try {
-    const url = new URL(value);
+    const url = new URL(normalized);
     return url.protocol === "http:" || url.protocol === "https:";
   } catch {
     return false;
@@ -207,7 +220,7 @@ function formConfig() {
     mode: modeSelect.value,
     provider: providerSelect.value,
     flavor: flavorSelect.value,
-    endpoint: endpointInput.value.trim(),
+    endpoint: normalizeEndpoint(endpointInput.value),
     apiKey: apiKeyInput.value.trim(),
     model: modelSelect.value,
     think: thinkSelect.value,
@@ -290,7 +303,7 @@ function endpointBaseCfg(cfg: FormConfig) {
   if (cfg.mode === "api" && cfg.provider !== "other") {
     return cfg.provider === "anthropic" ? "https://api.anthropic.com/v1" : "https://api.openai.com/v1";
   }
-  return (cfg.endpoint || "").trim().replace(/\/+$/, "");
+  return normalizeEndpoint(cfg.endpoint).replace(/\/+$/, "");
 }
 
 function kindOfCfg(cfg: FormConfig) {
@@ -375,7 +388,7 @@ function providerEndpoint(cfg: any) {
 }
 
 function originPattern(endpoint: string) {
-  const url = new URL(endpoint);
+  const url = new URL(normalizeEndpoint(endpoint));
   return url.protocol + "//" + url.hostname + "/*";
 }
 
@@ -528,7 +541,7 @@ initSettingsUiLanguages(initSettings);
 
 saveButton.addEventListener("click", () => {
   const mode = modeSelect.value;
-  const endpoint = endpointInput.value.trim();
+  const endpoint = normalizeEndpoint(endpointInput.value);
   const apiKey = apiKeyInput.value.trim();
   const model = modelSelect.value;
 

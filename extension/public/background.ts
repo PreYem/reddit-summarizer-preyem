@@ -59,11 +59,21 @@ class RequestError extends Error {
   kind?: string;
 }
 
+// LAN fix: an endpoint without a scheme ("localhost:8080/v1") is not a valid fetch URL;
+// prepend http:// so stored/legacy settings still produce a usable request URL. Values that
+// already carry a scheme:// are left untouched. - PreYem
+function normalizeEndpoint(value: string | undefined) {
+  const trimmed = (value || "").trim();
+  if (!trimmed) return "";
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(trimmed)) return trimmed;
+  return "http://" + trimmed;
+}
+
 function endpointBase(settings: LlmSettings) {
   if (settings.mode === "api" && settings.provider !== "other") {
     return settings.provider === "anthropic" ? "https://api.anthropic.com/v1" : "https://api.openai.com/v1";
   }
-  return (settings.endpoint || "").trim().replace(/\/+$/, "");
+  return normalizeEndpoint(settings.endpoint).replace(/\/+$/, "");
 }
 
 function kindOf(settings: LlmSettings) {
@@ -210,6 +220,37 @@ function parseSummary(raw: string) {
   return parsed;
 }
 
+// Origin (scheme://host) of a URL, for host-permission lookups. - PreYem
+function originOf(url: string) {
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol + "//" + parsed.hostname;
+  } catch {
+    return "";
+  }
+}
+
+// Whether the extension currently holds host access to this URL's origin. Pre-granted origins
+// (localhost/127.0.0.1/reddit) return true; LAN/external origins return true only after the
+// settings page's runtime permission prompt was accepted. - PreYem
+function hasHostAccess(url: string) {
+  return new Promise<boolean>((resolve) => {
+    const origin = originOf(url);
+    if (!origin) {
+      resolve(false);
+      return;
+    }
+    try {
+      chrome.permissions.contains({ origins: [origin + "/*"] }, (granted) => {
+        void chrome.runtime.lastError;
+        resolve(!!granted);
+      });
+    } catch {
+      resolve(false);
+    }
+  });
+}
+
 async function runCustomLlm(message: any, sendResponse: (response?: any) => void) {
   // Local models can stall for minutes before the first byte; the ping keeps the MV3
   // service worker from being shut down mid-request - PreYem
@@ -246,6 +287,25 @@ async function runCustomLlm(message: any, sendResponse: (response?: any) => void
     // #21 kind travels with the message so the error modal can label the failure type;
     // fetch/connection failures come as TypeErrors with cryptic messages, so label those - PreYem
     const requestError = error as RequestError;
+    // LAN fix: a fetch TypeError against a host the extension lacks access to (a LAN IP or any
+    // non-pre-granted origin) is really a missing host permission, not a dead server — report that
+    // clearly instead of the misleading "Network / server unreachable". - PreYem
+    const cfg = message.settings;
+    if (requestError.name === "TypeError" && cfg && cfg.mode !== "cloud") {
+      const target = endpointBase(cfg);
+      const granted = await hasHostAccess(target);
+      if (!granted) {
+        sendResponse({
+          ok: false,
+          kind: "Permission not granted",
+          error:
+            "Chromium was not granted access to " +
+            originOf(target) +
+            ". Open Settings, run Test connection and accept the access prompt, then summarize again.",
+        });
+        return;
+      }
+    }
     sendResponse({
       ok: false,
       cancelled: requestError.name === "AbortError" || undefined,

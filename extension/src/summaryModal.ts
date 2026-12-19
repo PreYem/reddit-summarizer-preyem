@@ -36,6 +36,33 @@ function getRedditTheme(): "light" | "dark" {
   return document.documentElement.classList.contains("theme-dark") ? "dark" : "light";
 }
 
+// --- Safe DOM builders for the footer icons (replaces the old footer.innerHTML template) ---
+const SVG_NS = "http://www.w3.org/2000/svg";
+
+type SvgShape = ["path" | "circle", Record<string, string>];
+
+function svgIcon(svgAttrs: Record<string, string>, shapes: SvgShape[]): SVGSVGElement {
+  const svg = document.createElementNS(SVG_NS, "svg");
+  for (const [k, v] of Object.entries(svgAttrs)) svg.setAttribute(k, v);
+  for (const [tag, attrs] of shapes) {
+    const shape = document.createElementNS(SVG_NS, tag);
+    for (const [k, v] of Object.entries(attrs)) shape.setAttribute(k, v);
+    svg.appendChild(shape);
+  }
+  return svg;
+}
+
+function footerLink(href: string, title: string, ariaLabel: string, icon: SVGElement): HTMLAnchorElement {
+  const a = document.createElement("a");
+  a.href = href;
+  a.target = "_blank";
+  a.rel = "noopener";
+  a.title = title;
+  a.setAttribute("aria-label", ariaLabel);
+  a.appendChild(icon);
+  return a;
+}
+
 // Button - PreYem
 export function createButton(uiLanguage = "en"): HTMLButtonElement {
   const btn = document.createElement("button");
@@ -113,7 +140,6 @@ function buildHighlighted(container: HTMLElement, text: string, needle: string, 
   });
 }
 
-// Builds text with every occurrence of the OP's handle wrapped in <strong>, safely.
 // Builds text with every occurrence of the OP's handle wrapped in <strong>, safely — no innerHTML involved.
 function buildBoldOpHandle(container: HTMLElement, text: string, author: string) {
   if (!author || author === "[deleted]") {
@@ -228,29 +254,86 @@ export function showModal(summary: SummarizeResponse, author: string, elapsedMs:
   footer.className = "rs-modal-footer";
   footer.setAttribute("dir", "ltr");
 
-  // Safe: this markup is entirely static — no dynamic values are interpolated into it.
   // #26: the footer is frozen English on every language — only the modal body translates - PreYem
-  footer.innerHTML = `
-    <span class="rs-modal-footer-text">${uiText("en", "ft_built_by")}<span class="rs-modal-footer-model"></span></span>
-    <div class="rs-modal-footer-links">
-      <a href="https://preyem.me/" target="_blank" rel="noopener" title="Portfolio" aria-label="Portfolio">
-        <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-user-icon lucide-user"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
-      </a>
-      <a href="https://github.com/PreYem/reddit-summarizer-preyem" target="_blank" rel="noopener" title="GitHub" aria-label="GitHub repository">
-        <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2C6.477 2 2 6.477 2 12c0 4.418 2.865 8.166 6.839 9.489.5.092.682-.217.682-.482 0-.237-.009-.868-.013-1.703-2.782.604-3.369-1.342-3.369-1.342-.454-1.155-1.11-1.463-1.11-1.463-.908-.62.069-.608.069-.608 1.003.07 1.531 1.03 1.531 1.03.892 1.529 2.341 1.087 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.11-4.555-4.943 0-1.091.39-1.984 1.029-2.683-.103-.253-.446-1.27.098-2.647 0 0 .84-.269 2.75 1.025A9.578 9.578 0 0 1 12 6.836a9.59 9.59 0 0 1 2.504.337c1.909-1.294 2.747-1.025 2.747-1.025.546 1.377.202 2.394.1 2.647.64.699 1.028 1.592 1.028 2.683 0 3.842-2.339 4.687-4.566 4.935.359.309.678.919.678 1.852 0 1.336-.012 2.415-.012 2.741 0 .267.18.578.688.48C19.138 20.163 22 16.418 22 12c0-5.523-4.477-10-10-10z"/></svg>
-      </a>
-      <a href="https://gitlab.com/PreYem/reddit-summarizer-preyem" target="_blank" rel="noopener" title="GitLab" aria-label="GitLab repository">
-        <svg viewBox="0 0 24 24" fill="currentColor"><path d="M22.346 14.817 21.06 10.96l-2.532-7.797a.53.53 0 0 0-1.008 0L15 10.96H9L6.48 3.163a.53.53 0 0 0-1.008 0L2.94 10.96 1.654 14.817a1.056 1.056 0 0 0 .383 1.18L12 23l9.963-7.003a1.056 1.056 0 0 0 .383-1.18z"/></svg>
-      </a>
-    </div>
-  `;
+  // Built with DOM APIs only (no innerHTML) so Firefox/AMO linting passes.
+  const footerText = document.createElement("span");
+  footerText.className = "rs-modal-footer-text";
+  footerText.appendChild(document.createTextNode(uiText("en", "ft_built_by")));
+
+  const modelSpan = document.createElement("span");
+  modelSpan.className = "rs-modal-footer-model";
+  footerText.appendChild(modelSpan);
+
+  const links = document.createElement("div");
+  links.className = "rs-modal-footer-links";
+
+  links.appendChild(
+    footerLink(
+      "https://preyem.me/",
+      "Portfolio",
+      "Portfolio",
+      svgIcon(
+        {
+          xmlns: SVG_NS,
+          width: "24",
+          height: "24",
+          viewBox: "0 0 24 24",
+          fill: "none",
+          stroke: "currentColor",
+          "stroke-width": "2",
+          "stroke-linecap": "round",
+          "stroke-linejoin": "round",
+          class: "lucide lucide-user-icon lucide-user",
+        },
+        [
+          ["path", { d: "M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2" }],
+          ["circle", { cx: "12", cy: "7", r: "4" }],
+        ],
+      ),
+    ),
+  );
+
+  links.appendChild(
+    footerLink(
+      "https://github.com/PreYem/reddit-summarizer-preyem",
+      "GitHub",
+      "GitHub repository",
+      svgIcon({ viewBox: "0 0 24 24", fill: "currentColor" }, [
+        [
+          "path",
+          {
+            d: "M12 2C6.477 2 2 6.477 2 12c0 4.418 2.865 8.166 6.839 9.489.5.092.682-.217.682-.482 0-.237-.009-.868-.013-1.703-2.782.604-3.369-1.342-3.369-1.342-.454-1.155-1.11-1.463-1.11-1.463-.908-.62.069-.608.069-.608 1.003.07 1.531 1.03 1.531 1.03.892 1.529 2.341 1.087 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.11-4.555-4.943 0-1.091.39-1.984 1.029-2.683-.103-.253-.446-1.27.098-2.647 0 0 .84-.269 2.75 1.025A9.578 9.578 0 0 1 12 6.836a9.59 9.59 0 0 1 2.504.337c1.909-1.294 2.747-1.025 2.747-1.025.546 1.377.202 2.394.1 2.647.64.699 1.028 1.592 1.028 2.683 0 3.842-2.339 4.687-4.566 4.935.359.309.678.919.678 1.852 0 1.336-.012 2.415-.012 2.741 0 .267.18.578.688.48C19.138 20.163 22 16.418 22 12c0-5.523-4.477-10-10-10z",
+          },
+        ],
+      ]),
+    ),
+  );
+
+  links.appendChild(
+    footerLink(
+      "https://gitlab.com/PreYem/reddit-summarizer-preyem",
+      "GitLab",
+      "GitLab repository",
+      svgIcon({ viewBox: "0 0 24 24", fill: "currentColor" }, [
+        [
+          "path",
+          {
+            d: "M22.346 14.817 21.06 10.96l-2.532-7.797a.53.53 0 0 0-1.008 0L15 10.96H9L6.48 3.163a.53.53 0 0 0-1.008 0L2.94 10.96 1.654 14.817a1.056 1.056 0 0 0 .383 1.18L12 23l9.963-7.003a1.056 1.056 0 0 0 .383-1.18z",
+          },
+        ],
+      ]),
+    ),
+  );
+
+  footer.appendChild(footerText);
+  footer.appendChild(links);
+
   // Fill the footer-model span with the source sentence, highlighting the provider label,
   // the elapsed time and the model in accent colors (textContent only, never innerHTML).
   // #24 rev6: same sentence shape for every source — "Summarized by <label> in <time> | <model>."
   // with the label colored per mode (cloud = "Reddit Summarizer's backend", local = "Your
   // Local LLM", api = "Your AI Cloud Provider"), the model name after " | ", and a period -
   // PreYem
-  const modelSpan = footer.querySelector(".rs-modal-footer-model")!;
   const addPart = (cls: string | null, text: string) => {
     if (cls) {
       const part = document.createElement("span");
