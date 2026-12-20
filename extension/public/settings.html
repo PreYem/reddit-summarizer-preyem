@@ -377,7 +377,8 @@
               aria-label="Portfolio"
               class="flex items-center text-white/30 transition-colors duration-150 hover:text-[#4a9eff]"
             >
-              <img src="icons/yem_logo.png" width="16" height="16" alt="" />
+              <!-- #logo-align: square 16x16 box + contain so the logo lines up with the GitHub/GitLab SVG icons (Tailwind's height:auto would otherwise shrink it) - PreYem -->
+              <img src="icons/yem_logo.png" width="16" height="16" alt="" class="block h-4 w-4 object-contain" />
             </a>
 
             <!-- GitHub -->
