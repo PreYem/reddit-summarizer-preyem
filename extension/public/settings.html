@@ -34,8 +34,8 @@
       </header>
 
       <p data-rs="st_intro" class="text-[12.5px] leading-relaxed text-[#9a9a9a]">
-        Choose where summaries come from: the cloud backend (default), your AI Cloud Provider with your API key (OpenAI, Anthropic or any
-        OpenAI-compatible service), or a locally hosted model on your machine or network.
+        Choose where summaries come from: the built-in backend (default), or your AI provider with your API key
+        (OpenAI, Anthropic or any OpenAI-compatible service, including a local server like LM Studio on your machine or network).
       </p>
 
       <!-- Settings card. Section blocks keep "hidden flex flex-col" exactly as before,
@@ -51,8 +51,7 @@
               class="w-full appearance-none rounded-md border border-white/10 bg-[#232328] py-2 pl-3 pr-9 text-[13px] text-[#d7dadc] outline-none transition-colors hover:border-white/20 focus:border-[#3988ff] focus:ring-2 focus:ring-[#3988ff]/30"
             >
               <option value="cloud" data-rs="opt_mode_cloud">Reddit Summarizer's Backend - No setup is required</option>
-              <option value="api" data-rs="opt_mode_api">Your AI Cloud Provider - Your Own API Key</option>
-              <option value="local" data-rs="opt_mode_local">Locally LLM - Nothing leaves your machine</option>
+              <option value="api" data-rs="opt_mode_api">AI Provider / Custom endpoint - Your Own API Key</option>
             </select>
             <svg
               class="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-white/40"
@@ -70,9 +69,9 @@
           </div>
         </div>
 
-        <!-- AI Cloud Provider section: provider only -->
+        <!-- AI Provider section: provider only -->
         <div id="sec-api" hidden class="flex flex-col gap-1.5">
-          <label data-rs="lbl_provider" class="text-[12.5px] font-semibold text-white/85" for="rs-provider">Cloud Provider</label>
+          <label data-rs="lbl_provider" class="text-[12.5px] font-semibold text-white/85" for="rs-provider">AI Provider</label>
           <div class="relative">
             <select
               id="rs-provider"
@@ -98,8 +97,9 @@
           </div>
         </div>
 
-        <!-- Local section: flavor only -->
-        <div id="sec-local" hidden class="flex flex-col gap-1.5">
+        <!-- API flavor section: shown only for Provider -> Other (custom URL). Picks
+             OpenAI-compatible (/v1/chat/completions) vs ollama native (/api/chat) - PreYem -->
+        <div id="sec-flavor" hidden class="flex flex-col gap-1.5">
           <label data-rs="lbl_flavor" class="text-[12.5px] font-semibold text-white/85" for="rs-flavor">API flavor</label>
           <div class="relative">
             <select
@@ -135,14 +135,14 @@
             class="w-full rounded-md border border-white/10 bg-[#232328] px-3 py-2 text-[13px] text-[#d7dadc] outline-none transition-colors placeholder:text-white/25 hover:border-white/20 focus:border-[#3988ff] focus:ring-2 focus:ring-[#3988ff]/30"
             placeholder="http://localhost:8080/v1"
           />
+          <p data-rs="hint_endpoint" class="text-[11px] text-white/40">Any OpenAI-compatible server works here - e.g. http://localhost:8080/v1 for LM Studio. Custom URLs support Thinking levels too.</p>
         </div>
 
-        <!-- Key: required for AI Cloud Provider, optional for local servers -->
+        <!-- Key: required for AI Provider, optional for local servers -->
         <div id="sec-key" hidden class="flex flex-col gap-1.5">
           <label data-rs="lbl_api_key" class="text-[12.5px] font-semibold text-white/85" for="rs-api-key">API key</label>
           <p data-rs="hint_privacy" class="text-[11px] text-white/40">
-            Your API keys are never collected or stored by us. With cloud providers, your API key and post data are sent directly to your chosen
-            provider. With local models, all data stays on your machine.
+            Your API keys are never collected or stored by us. With an AI provider, your API key and post data are sent directly to that provider. With local models, all data stays on your machine.
           </p>
           <!-- The eye button sits inside the field on the right. Password inputs never render
                their value, settings.js flips the same input's type password<->text - PreYem -->
@@ -221,8 +221,9 @@
           </div>
         </div>
 
-        <!-- Thinking: sits under the model. Local only; ollama gets only None/On options
-             (settings.js rebuilds the options per flavor, "On" stores low => think:true) - PreYem -->
+        <!-- Thinking: sits under the model for Provider -> Other (custom URL); the ollama
+             native flavor gets only None/On options (settings.js rebuilds the options per
+             flavor, "On" stores low => think:true) - PreYem -->
         <div id="sec-think" hidden class="flex flex-col gap-1.5">
           <label data-rs="lbl_think" class="text-[12.5px] font-semibold text-white/85" for="rs-think">Thinking</label>
           <p data-rs="hint_think" class="text-[11px] text-white/40">Extra reasoning before answering. Off is fastest, and summaries rarely need it.</p>
@@ -255,7 +256,7 @@
         <div class="h-px bg-white/7"></div>
 
         <!-- Actions -->
-        <!-- Actions. Save starts disabled; settings.js enables it only after a passing Test (or in Cloud mode) - PreYem -->
+        <!-- Actions. Save starts disabled; settings.js enables it only after a passing Test (or in built-in backend mode) - PreYem -->
         <div class="flex gap-2.5">
           <button
             id="rs-save"
@@ -283,7 +284,7 @@
 
         <!-- Status line: settings.js overwrites the paragraph's classes, so the box styling lives on the wrapper -->
         <div class="rounded-md border border-white/7 bg-black/20 px-3 py-2.5">
-          <p id="rs-status" class="text-[11.5px] leading-normal text-white/45">No settings saved yet - cloud mode in use.</p>
+          <p id="rs-status" class="text-[11.5px] leading-normal text-white/45">No settings saved yet - built-in backend in use.</p>
         </div>
 
         <!-- #26: ONE preferred language for the whole add-on (button, live region, modals,
@@ -349,7 +350,7 @@
         <div class="h-px bg-white/7"></div>
 
         <p class="text-[11px] leading-relaxed text-white/40">
-          <span data-rs="st_footer_local">Local mode sends requests directly to your configured server, without passing through our backend. The source code is open:</span>
+          <span data-rs="st_footer_direct">Provider and custom-endpoint requests go directly to your configured server, without passing through our backend. The source code is open:</span>
           <a
             href="https://github.com/PreYem/reddit-summarizer-preyem"
             target="_blank"

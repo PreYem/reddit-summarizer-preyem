@@ -378,7 +378,7 @@ export function showModal(
   // the elapsed time and the model in accent colors (textContent only, never innerHTML).
   // #24 rev6: same sentence shape for every source — "Summarized by <label> in <time> | <model>."
   // with the label colored per mode (cloud = "Reddit Summarizer's backend", local = "Your
-  // Local LLM", api = "Your AI Cloud Provider"), the model name after " | ", and a period -
+  // Local LLM", api = "Your AI Provider"), the model name after " | ", and a period -
   // PreYem
   const addPart = (cls: string | null, text: string) => {
     if (cls) {
@@ -399,7 +399,9 @@ export function showModal(
     addPart(null, uiText("en", "ft_summarize_by"));
     addPart(
       "rs-ft-label",
-      mode === "local" ? uiText("en", "ft_label_local") : mode === "api" ? uiText("en", "ft_label_api") : uiText("en", "ft_label_cloud"),
+      // #26 Phase 2: the local source is gone — only the built-in backend and the provider
+      // (named or custom URL) remain
+      mode === "api" ? uiText("en", "ft_label_api") : uiText("en", "ft_label_cloud"),
     );
     addPart(null, uiText("en", "ft_in"));
     addPart("rs-ft-time", formatElapsed(elapsedMs, "en"));

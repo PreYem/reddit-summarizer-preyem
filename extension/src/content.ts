@@ -247,7 +247,7 @@ function inject(insertParent: Element, refChild: Node | null) {
         } else {
           const errorMessage = error instanceof Error ? error.message : String(error);
           showErrorModal(
-            uiText(currentLanguage, "err_cloud_backend"),
+            uiText(currentLanguage, "err_builtin_backend"),
             uiText(currentLanguage, "err_backend_server"),
             uiText(currentLanguage, "err_backend_error"),
             errorMessage || uiText(currentLanguage, "err_generic"),

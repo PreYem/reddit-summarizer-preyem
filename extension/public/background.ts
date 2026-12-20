@@ -77,8 +77,10 @@ function endpointBase(settings: LlmSettings) {
 }
 
 function kindOf(settings: LlmSettings) {
-  if (settings.mode === "local") return settings.flavor === "ollama" ? "ollama" : "openai";
-  return settings.provider === "anthropic" ? "anthropic" : "openai";
+  if (settings.mode === "api" && settings.provider === "anthropic") return "anthropic";
+  // #26 Phase 2: under Provider -> Other the flavor picks ollama-native vs OpenAI-compat
+  if (settings.mode === "api" && settings.provider === "other" && settings.flavor === "ollama") return "ollama";
+  return "openai";
 }
 
 // Per-kind request shapes: openai-compat /chat/completions, ollama native /api/chat,
@@ -111,11 +113,13 @@ function buildRequest(settings: LlmSettings, prompt: string, stripThinking: bool
   // #19 thinking level values; anything else means "none" - PreYem
 const THINK_VALUES = ["none", "low", "medium", "high"];
 
-// #19 thinking level, local mode only: openai-compat servers take reasoning_effort
-  // (off = "none" + chat_template_kwargs for gpt-oss/Qwen3 templates); ollama native
-  // takes think true/false — ollama levels collapse, the UI only offers off/on anyway.
-  // Local-only by user decision: own-API requests stay untouched - PreYem
-  if (settings.mode === "local" && !stripThinking) {
+  // #26: thinking applies to the api:other custom-URL source (the former local source was
+  // merged into it). openai-compat servers take reasoning_effort (off = "none" +
+  // chat_template_kwargs for gpt-oss/Qwen3 templates); the ollama native flavor takes think
+  // true/false — ollama levels collapse, the UI only offers off/on anyway. Named providers
+  // (openai/anthropic) and the built-in backend stay untouched. - PreYem
+  const thinkingSource = settings.mode === "api" && settings.provider === "other";
+  if (thinkingSource && !stripThinking) {
     const think = THINK_VALUES.includes(settings.think ?? "") ? settings.think ?? "none" : "none";
     if (kind === "ollama") {
       payload.think = think !== "none";
@@ -154,7 +158,7 @@ async function callOnce(settings: LlmSettings, prompt: string, stripThinking: bo
   if (kindOf(settings) === "anthropic") {
     return (Array.isArray(json.content) ? json.content : []).map((part: any) => part.text || "").join(" ");
   }
-  if (settings.mode === "local" && settings.flavor === "ollama") {
+  if (settings.mode === "api" && settings.provider === "other" && settings.flavor === "ollama") {
     return (json.message && json.message.content) || json.response || "";
   }
   const message = json.choices && json.choices[0] ? json.choices[0].message : null;
@@ -260,16 +264,20 @@ async function runCustomLlm(message: any, sendResponse: (response?: any) => void
     const RETRY_RULE = "\nRETRY RULE: Return ONLY valid JSON matching the schema. No reasoning, no text outside the JSON braces.";
 
     // Malformed JSON gets exactly one stricter retry, never a cloud fallback - PreYem
-    // Older/stricter local servers reject reasoning_effort/think/chat_template_kwargs, so
-    // a 400 on a local request retries once with those fields stripped — strip-once flag
-    // keeps it from looping - PreYem
+    // Older/stricter servers reject reasoning_effort/think/chat_template_kwargs, so a 400 on
+    // a thinking-capable api:other custom-URL request retries once with those fields
+    // stripped — strip-once flag keeps it from looping - PreYem
     let stripped = false;
     let raw;
     try {
       raw = await callOnce(settings, message.prompt, stripped);
     } catch (error) {
       // error.status (not a string match) drives the one-thinking-strip retry - PreYem
-      if (settings.mode !== "local" || !(error instanceof RequestError) || error.status !== 400) throw error;
+      // #26: the strip retry covers the api:other custom URL (the former local source was
+      // merged into it) — it sends reasoning_effort/chat_template_kwargs, and a strict
+      // server 400s on them.
+      const thinkingSource = settings.mode === "api" && settings.provider === "other";
+      if (!thinkingSource || !(error instanceof RequestError) || error.status !== 400) throw error;
       stripped = true;
       raw = await callOnce(settings, message.prompt, stripped);
     }

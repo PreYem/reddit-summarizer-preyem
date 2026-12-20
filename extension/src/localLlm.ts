@@ -8,7 +8,7 @@ import type { SummarizeRequest, SummarizeResponse } from "../../shared/types";
 // the prompt byte-identical to the cloud path) - PreYem
 // NOTE: chrome.storage keys cannot contain dots, so plan #18's `rs.settings` is stored as `rs_settings`.
 export const SETTINGS_KEY = "rs_settings";
-// #21 v3: { v, activeKey, slots } — each source ("api:openai", "local:ollama", ...) keeps
+// #21 v3: { v, activeKey, slots } — each source ("api:openai", "api:other", ...) keeps
 // its own endpoint/key/model/think so switching sources never clobbers another's fields - PreYem
 export const SETTINGS_VERSION = 3;
 
@@ -21,14 +21,15 @@ export const UI_VERSION = 2;
 
 export interface LocalSettings {
   v: number;
-  mode: "cloud" | "api" | "local";
+  // #26 Phase 2: the separate "local" source was retired — its saved slots migrate into api:other
+  mode: "cloud" | "api";
   provider?: "openai" | "anthropic" | "other";
   flavor?: "openai" | "ollama";
   endpoint?: string;
   apiKey?: string;
   model?: string;
-  // #19 thinking level for local requests; missing/invalid means "none" — background owns
-  // the per-flavor mapping, and invalid values never invalidate the whole settings - PreYem
+  // #19 thinking level for custom-URL (api:other) requests; missing/invalid means "none" —
+  // background owns the per-flavor mapping, and invalid values never invalidate settings - PreYem
   think?: "none" | "low" | "medium" | "high";
 }
 
@@ -93,11 +94,16 @@ export function readSettings(): Promise<LocalSettings | null> {
         return;
       }
       const activeKey = typeof saved.activeKey === "string" ? saved.activeKey : "";
-      const slot = saved.slots && typeof saved.slots === "object" ? saved.slots[activeKey] : null;
-      if (!slot) {
+      const rawSlot = saved.slots && typeof saved.slots === "object" ? saved.slots[activeKey] : null;
+      if (!rawSlot) {
         resolve(null);
         return;
       }
+      // #26 Phase 2: a saved local:* slot is migrated into the api:other custom-URL shape so
+      // existing users keep their endpoint/key/model/think config (the flavor carries over —
+      // ollama native vs OpenAI-compat). Read-time migration; storage keeps the old slot
+      // until the user re-saves from the settings page.
+      const slot = rawSlot.mode === "local" ? { ...rawSlot, mode: "api", provider: "other" } : rawSlot;
       const settings: LocalSettings = {
         v: SETTINGS_VERSION,
         mode: slot.mode,
@@ -108,7 +114,7 @@ export function readSettings(): Promise<LocalSettings | null> {
         model: slot.model,
         think: slot.think,
       };
-      const modeOk = settings.mode === "cloud" || settings.mode === "api" || settings.mode === "local";
+      const modeOk = settings.mode === "cloud" || settings.mode === "api";
       if (!modeOk) {
         resolve(null);
         return;
@@ -119,13 +125,10 @@ export function readSettings(): Promise<LocalSettings | null> {
       if (settings.mode === "api") {
         const providerOk = settings.provider === "openai" || settings.provider === "anthropic" || settings.provider === "other";
         const endpointOk = settings.provider !== "other" || isValidEndpoint(settings.endpoint);
-        if (!providerOk || !settings.apiKey || !settings.model || !endpointOk) {
-          resolve(null);
-          return;
-        }
-      }
-      if (settings.mode === "local") {
-        if (!isValidEndpoint(settings.endpoint) || !settings.model) {
+        // #26 Phase 2: the API key is required for the named providers but OPTIONAL for the
+        // custom URL (keyless local servers like LM Studio/ollama)
+        const keyOk = settings.provider === "other" || !!settings.apiKey;
+        if (!providerOk || !settings.model || !endpointOk || !keyOk) {
           resolve(null);
           return;
         }
@@ -171,10 +174,11 @@ export function readPreferredLanguage(): Promise<string> {
 
 // Human label of the source a request went to, shown in the error modal - PreYem
 function providerLabel(settings: LocalSettings): string {
-  if (settings.mode === "local") {
-    return "Local server - " + (settings.flavor || "openai") + " @ " + (settings.endpoint || "");
+  // #26 Phase 2: the former local source merged into api:other; label custom URLs distinctly
+  if (settings.mode === "api" && settings.provider === "other") {
+    return "Custom endpoint - " + (settings.endpoint || "");
   }
-  return "AI Cloud Provider - " + (settings.provider || "openai");
+  return "AI Provider - " + (settings.provider || "openai");
 }
 
 // One round-trip to the background page (LOCAL_LLM). The prompt is built content-side

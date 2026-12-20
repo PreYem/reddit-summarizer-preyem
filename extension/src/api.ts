@@ -10,7 +10,8 @@ const BACKEND_URL = import.meta.env.VITE_BACKEND_URL;
 let inFlight = false;
 let requestedUrl = "";
 
-export async function fetchSummary(data: SummarizeRequest): Promise<{ response: SummarizeResponse; mode: "cloud" | "api" | "local" }> {
+// #26 Phase 2: mode is only "cloud" (built-in backend) or "api" (provider / custom URL)
+export async function fetchSummary(data: SummarizeRequest): Promise<{ response: SummarizeResponse; mode: "cloud" | "api" }> {
   inFlight = true;
   requestedUrl = window.location.href;
   try {

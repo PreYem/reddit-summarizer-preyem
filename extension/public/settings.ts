@@ -4,7 +4,8 @@
 // settings.html loads.
 // NOTE: chrome.storage keys cannot contain dots, so plan #18's `rs.settings` notation is
 // stored as `rs_settings` here (same key the content scripts read in localLlm.ts).
-// v2 schema: three sources — cloud | api (own provider key) | local (own server).
+// #26 Phase 2: two sources — cloud (built-in backend) | api (named provider OR custom URL).
+// The former separate "local" source is retired; its saved slots migrate into api:other.
 
 const SETTINGS_KEY = "rs_settings";
 // v3: per-source slots — every provider/flavor combo keeps its own endpoint/key/model/think,
@@ -122,7 +123,7 @@ const keyEyeButton = buttonById("rs-key-eye");
 const keyEyeSlash = elementById("rs-key-eye-slash");
 const sections = {
   api: elementById("sec-api"),
-  local: elementById("sec-local"),
+  flavor: elementById("sec-flavor"),
   server: elementById("sec-server"),
   key: elementById("sec-key"),
   model: elementById("sec-model"),
@@ -130,8 +131,9 @@ const sections = {
 };
 const resetButton = document.getElementById("rs-reset");
 
-// Slots shape: { "api:openai": {apiKey, model}, "api:other": {endpoint, apiKey, model},
-// "local:ollama": {endpoint, apiKey?, model, think?}, ... } + activeKey = last saved source - PreYem
+// Slots shape: { "api:openai": {apiKey, model}, "api:other": {endpoint, apiKey?, flavor?, model, think?},
+// ... } + activeKey = last saved source. #26 Phase 2 retired the local:* slots (they migrate
+// into api:other) - PreYem
 let savedSlots: any = {};
 
 // #19 thinking level: missing/invalid storage value means "none" (no schema bump) - PreYem
@@ -139,11 +141,13 @@ let savedSlots: any = {};
 const THINK_LEVELS = ["none", "low", "medium", "high"];
 
 // Ollama's native /api/chat only does think true/false — the level select is replaced by
-// None/On, and "On" stores "low" (background maps anything != none to think:true) - PreYem
+// None/On, and "On" stores "low" (background maps anything != none to think:true). #26
+// Phase 2: this None/On collapse applies to the ollama NATIVE flavor under Provider ->
+// Other; the OpenAI-compatible flavor gets the full None/Low/Medium/High list. - PreYem
 function setThinkOptions(preferred: string | null) {
   while (thinkSelect.firstChild) thinkSelect.removeChild(thinkSelect.firstChild);
   const options =
-    flavorSelect.value === "ollama"
+    modeSelect.value === "api" && providerSelect.value === "other" && flavorSelect.value === "ollama"
       ? [
           ["none", uiText(settingsUiLanguage, "think_none")],
           ["low", uiText(settingsUiLanguage, "think_on")],
@@ -197,7 +201,7 @@ function isValidEndpoint(value: string | null) {
 }
 
 function modeLabel(mode: string) {
-  return uiText(settingsUiLanguage, mode === "api" ? "mode_api" : mode === "local" ? "mode_local" : "mode_cloud");
+  return uiText(settingsUiLanguage, mode === "api" ? "mode_api" : "mode_cloud");
 }
 
 // Show only the inputs the chosen source actually uses (#18 feedback)
@@ -205,13 +209,15 @@ function showSections() {
   const mode = modeSelect.value;
   const provider = providerSelect.value;
   sections.api.hidden = mode !== "api";
-  sections.local.hidden = mode !== "local";
+  // #26 Phase 2: the flavor picker now lives under Provider -> Other (custom URL)
+  sections.flavor.hidden = !(mode === "api" && provider === "other");
   sections.server.hidden = mode === "cloud" || (mode === "api" && provider !== "other");
   sections.key.hidden = mode === "cloud";
   sections.model.hidden = mode === "cloud";
-  sections.think.hidden = mode !== "local";
+  // #26: Thinking is offered for the api:other custom-URL source (OpenAI-compat or ollama) - PreYem
+  sections.think.hidden = !(mode === "api" && provider === "other");
   // #23: Cloud's built-in backend has nothing to ping, so the Test button disappears
-  // there — it shows again whenever the user picks their own provider or local server - PreYem
+  // there — it shows again whenever the user picks their own provider or custom URL - PreYem
   testButton.hidden = mode === "cloud";
 }
 
@@ -307,8 +313,10 @@ function endpointBaseCfg(cfg: FormConfig) {
 }
 
 function kindOfCfg(cfg: FormConfig) {
-  if (cfg.mode === "local") return cfg.flavor === "ollama" ? "ollama" : "openai";
-  return cfg.provider === "anthropic" ? "anthropic" : "openai";
+  if (cfg.mode === "api" && cfg.provider === "anthropic") return "anthropic";
+  // #26 Phase 2: under Provider -> Other the flavor picks ollama-native vs OpenAI-compat
+  if (cfg.mode === "api" && cfg.provider === "other" && cfg.flavor === "ollama") return "ollama";
+  return "openai";
 }
 
 function modelListUrl(cfg: FormConfig) {
@@ -416,17 +424,16 @@ function requestEndpointAccess(endpoint: string | null, callback: (granted: bool
   });
 }
 
-// v3: the Save button stores per-source slots ({api:openai: {...}, local:ollama: {...}})
-// plus the activeKey, so switching provider/flavor restores THAT source's own fields
-// (a saved OpenAI key never gets clobbered by an Anthropic key or a local URL) - PreYem
+// v3: the Save button stores per-source slots ({api:openai: {...}, api:other: {...}})
+// plus the activeKey, so switching provider restores THAT source's own fields
+// (a saved OpenAI key never gets clobbered by an Anthropic key or a custom URL) - PreYem
 function currentKey() {
   if (modeSelect.value === "api") return "api:" + providerSelect.value;
-  if (modeSelect.value === "local") return "local:" + flavorSelect.value;
   return "cloud";
 }
 
 function persist(settings: any) {
-  const key = settings.mode === "cloud" ? "cloud" : settings.mode + ":" + (settings.mode === "api" ? settings.provider : settings.flavor);
+  const key = settings.mode === "cloud" ? "cloud" : "api:" + settings.provider;
   const slots = Object.assign({}, savedSlots);
   const slot = Object.assign({}, settings);
   delete slot.v;
@@ -453,6 +460,10 @@ function applySlot() {
   const slot = savedSlots[currentKey()] || {};
   endpointInput.value = slot.endpoint || "";
   apiKeyInput.value = slot.apiKey || "";
+  // #26 Phase 2: the flavor is part of the api:other config (ollama native vs OpenAI-compat)
+  if (modeSelect.value === "api" && providerSelect.value === "other") {
+    flavorSelect.value = slot.flavor === "ollama" ? "ollama" : "openai";
+  }
   setThinkOptions(slot.think);
   setModelOptions(slot.model ? [slot.model] : [], slot.model);
   const cfg = formConfig();
@@ -510,20 +521,28 @@ function initSettings() {
       return;
     }
     savedSlots = saved.slots || {};
-    const activeKey = saved.activeKey || "cloud";
+    let activeKey = saved.activeKey || "cloud";
+    // #26 Phase 2: a saved local:* slot is migrated into the api:other custom-URL shape so
+    // existing users keep their endpoint/key/model/think config — the flavor carries over
+    // (ollama native vs OpenAI-compat). Done in memory; the next Save persists it.
+    if (activeKey.indexOf("local:") === 0) {
+      const oldSlot = savedSlots[activeKey];
+      if (oldSlot) {
+        savedSlots["api:other"] = Object.assign({}, oldSlot, { mode: "api", provider: "other", flavor: oldSlot.flavor || "openai" });
+        delete savedSlots[activeKey];
+      }
+      activeKey = "api:other";
+    }
     const parts = activeKey.split(":");
     if (parts[0] === "api") {
       modeSelect.value = "api";
       providerSelect.value = parts[1] || "openai";
-    } else if (parts[0] === "local") {
-      modeSelect.value = "local";
-      flavorSelect.value = parts[1] || "openai";
     } else {
       modeSelect.value = "cloud";
     }
     applySlot();
     showSections();
-    updateSaveState(); // loaded values count as untested, so API/Local start with Save locked
+    updateSaveState(); // loaded values count as untested, so provider/custom-URL starts with Save locked
     setStatus("ok", uiText(settingsUiLanguage, "st_ok_loaded") + modeLabel(modeSelect.value) + ".");
 
     // Refresh the model dropdown straight from the server when possible
@@ -565,7 +584,9 @@ saveButton.addEventListener("click", () => {
       setStatus("error", uiText(settingsUiLanguage, "st_err_other_endpoint"));
       return;
     }
-    if (!apiKey) {
+    // #26 Phase 2: the API key is required for the named providers but OPTIONAL for the
+    // custom URL — keyless local servers (LM Studio, ollama) can save without one
+    if (provider !== "other" && !apiKey) {
       setStatus("error", uiText(settingsUiLanguage, "st_err_needkey"));
       return;
     }
@@ -574,27 +595,15 @@ saveButton.addEventListener("click", () => {
       return;
     }
     const settings: any = { v: SETTINGS_VERSION, mode, provider, apiKey, model };
-    if (provider === "other") settings.endpoint = endpoint;
+    if (provider === "other") {
+      settings.endpoint = endpoint;
+      // #26 Phase 2: the flavor (ollama native vs OpenAI-compat) is part of the custom-URL config
+      settings.flavor = flavorSelect.value;
+      // #26: custom URLs carry the thinking level (only stored when it isn't "none") - PreYem
+      const think = THINK_LEVELS.includes(thinkSelect.value) ? thinkSelect.value : "none";
+      if (think !== "none") settings.think = think;
+    }
     requestEndpointAccess(provider === "other" ? endpoint : providerEndpoint({ mode, provider }), (granted) => {
-      if (granted) persist(settings);
-    });
-    return;
-  }
-
-  if (mode === "local") {
-    if (!isValidEndpoint(endpoint)) {
-      setStatus("error", uiText(settingsUiLanguage, "st_err_local_endpoint"));
-      return;
-    }
-    if (!model) {
-      setStatus("error", uiText(settingsUiLanguage, "st_err_pickmodel"));
-      return;
-    }
-    const settings: any = { v: SETTINGS_VERSION, mode, flavor: flavorSelect.value, endpoint, model };
-    if (apiKey) settings.apiKey = apiKey;
-    const think = THINK_LEVELS.includes(thinkSelect.value) ? thinkSelect.value : "none";
-    if (think !== "none") settings.think = think;
-    requestEndpointAccess(endpoint, (granted) => {
       if (granted) persist(settings);
     });
     return;
@@ -627,10 +636,10 @@ if (resetButton)
 const runTestConnection = () => {
   const cfg = formConfig();
   if (cfg.mode === "cloud") {
-    setStatus("info", uiText(settingsUiLanguage, "st_cloud_testing"));
+    setStatus("info", uiText(settingsUiLanguage, "st_builtin_testing"));
     return;
   }
-  const needsEndpoint = cfg.mode === "local" || cfg.provider === "other";
+  const needsEndpoint = cfg.provider === "other";
   if (needsEndpoint && !isValidEndpoint(cfg.endpoint)) {
     setStatus("error", uiText(settingsUiLanguage, "st_err_needendpoint"));
     return;
