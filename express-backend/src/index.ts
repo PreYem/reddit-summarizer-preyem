@@ -20,6 +20,7 @@ import {
   clearLog,
   clientIp,
 } from "./services/requestLog";
+import { countryOf } from "./services/geo";
 
 initRequestLog();
 
@@ -193,7 +194,9 @@ app.get("/latest-requests", (request, response) => {
   if (!checkLogViewKey(request)) {
     return response.status(403).json({ serverError: "Oi bruv, you got a loicense for that endpoint or wot?" });
   }
-  const entries = getEntries();
+  // Attach the resolved country to each entry so the dashboard can render a
+  // Country column without running geo lookups in the browser - PreYem
+  const entries = getEntries().map((entry) => ({ ...entry, country: countryOf(entry.ip) }));
   response.json({ count: entries.length, entries });
 });
 

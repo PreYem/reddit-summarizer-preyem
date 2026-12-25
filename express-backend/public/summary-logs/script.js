@@ -8,12 +8,22 @@ document.getElementById("jsonLink").href = `/latest-requests?key=${encodeURIComp
 
 let charts = {};
 let currentRange = "24h";
-let lastStats = null;
 let lastEntries = [];
 let sortKey = "timestamp";
 let sortDir = -1;
 
 const RANGE_DAYS = { "7d": 7, "30d": 30, "90d": 90 };
+
+// Summary language code -> English display name. The backend only logs the code
+// for non-English summaries, so an absent code means the default English one - PreYem
+const LANG_NAMES = {
+  en: "English", fr: "French", es: "Spanish", de: "German", it: "Italian",
+  pt: "Portuguese", nl: "Dutch", ar: "Arabic", hi: "Hindi", ja: "Japanese", ko: "Korean",
+};
+function langLabel(code) {
+  if (!code) return "English";
+  return LANG_NAMES[code] ?? code;
+}
 
 async function fetchJson(url) {
   // Key is passed as a query param on every request, not via a header - PreYem
@@ -24,9 +34,9 @@ async function fetchJson(url) {
 
 async function refresh() {
   const [stats, latest] = await Promise.all([fetchJson("/summary-logs/data"), fetchJson("/latest-requests")]);
-  lastStats = stats;
+  lastEntries = latest.entries;
   renderKpis(stats);
-  renderUsage(stats);
+  renderUsage(lastEntries);
   renderChart("statusChart", "doughnut", pieData(stats.byStatus), true);
   renderChart("providerChart", "doughnut", pieData(stats.byProvider), true);
   renderValues("statusValues", stats.byStatus);
@@ -35,7 +45,6 @@ async function refresh() {
   fillTable("ipTable", stats.topIps);
   fillTable("browserTable", stats.topUserAgents);
   renderLogHeading(stats);
-  lastEntries = latest.entries;
   renderLog(lastEntries);
 }
 
@@ -91,27 +100,57 @@ function renderLogHeading(stats) {
   document.getElementById("logHeading").textContent = heading;
 }
 
-function renderUsage(stats) {
+// BUG FIX: the server's byHourStatus is keyed by hour ONLY, so it aggregates
+// every entry in the whole 500-cap ring buffer regardless of date - "last 24h"
+// then showed hour totals from days/weeks ago. Buckets are now rebuilt from
+// the raw entries (full timestamps) filtered to the selected window, so every
+// range only counts requests that actually fall inside it - PreYem
+function renderUsage(entries) {
   const labels = [];
   const okValues = [];
   const failedValues = [];
+  const now = Date.now();
+  const isOk = (e) => e.status < 400;
   if (currentRange === "24h") {
+    // Rolling 24h window, bucketed by UTC hour (matches the "(UTC)" heading).
+    // Only entries inside [now - 24h, now] are counted.
+    const windowStart = now - 24 * 3600 * 1000;
+    const bucket = new Map();
+    for (const e of entries) {
+      const t = Date.parse(e.timestamp);
+      if (!Number.isFinite(t) || t < windowStart || t > now) continue;
+      const hour = String(new Date(t).getUTCHours()).padStart(2, "0");
+      const b = bucket.get(hour) ?? { ok: 0, failed: 0 };
+      if (isOk(e)) b.ok++;
+      else b.failed++;
+      bucket.set(hour, b);
+    }
     for (let i = 23; i >= 0; i--) {
-      const d = new Date(Date.now() - i * 3600 * 1000);
-      const hour = String(d.getUTCHours()).padStart(2, "0");
+      const hour = String(new Date(now - i * 3600 * 1000).getUTCHours()).padStart(2, "0");
       labels.push(`${hour}:00`);
-      okValues.push(stats.byHourStatus[hour]?.ok ?? 0);
-      failedValues.push(stats.byHourStatus[hour]?.failed ?? 0);
+      okValues.push(bucket.get(hour)?.ok ?? 0);
+      failedValues.push(bucket.get(hour)?.failed ?? 0);
     }
     document.getElementById("rangeLabel").textContent = "last 24h (per hour)";
   } else {
+    // Calendar-day buckets (UTC); only the last N UTC dates are looked up, so
+    // older days in the log can never leak into the chart.
     const days = RANGE_DAYS[currentRange];
-    const counts = new Map(Object.entries(stats.byDayStatus));
+    const bucket = new Map();
+    for (const e of entries) {
+      const day = e.timestamp.slice(0, 10);
+      const b = bucket.get(day) ?? { ok: 0, failed: 0 };
+      if (isOk(e)) b.ok++;
+      else b.failed++;
+      bucket.set(day, b);
+    }
     for (let i = days - 1; i >= 0; i--) {
-      const date = new Date(Date.now() - i * 24 * 3600 * 1000).toISOString().slice(0, 10);
-      labels.push(date);
-      okValues.push(counts.get(date)?.ok ?? 0);
-      failedValues.push(counts.get(date)?.failed ?? 0);
+      const date = new Date(now - i * 24 * 3600 * 1000).toISOString().slice(0, 10);
+      // Chart labels render day-first (DD-MM-YYYY); the bucket lookup still keys
+      // on the ISO date - PreYem
+      labels.push(date.split("-").reverse().join("-"));
+      okValues.push(bucket.get(date)?.ok ?? 0);
+      failedValues.push(bucket.get(date)?.failed ?? 0);
     }
     document.getElementById("rangeLabel").textContent = `last ${days} days (per day)`;
   }
@@ -147,10 +186,12 @@ function renderLog(entries) {
     <td class="word-count">${e.post?.wordCount ?? 0}</td>
     <td>${subredditCell(e.post?.subreddit)}</td>
     <td>${titleCell(e)}</td>
+    <td>${escape(e.country ?? "\u2014")}</td>
+    <td>${langLabel(e.language)}</td>
   </tr>`,
         )
         .join("")
-    : '<tr><td class="empty" colspan="7">No data</td></tr>';
+    : '<tr><td class="empty" colspan="9">No data</td></tr>';
 }
 
 function pieData(obj) {
@@ -210,13 +251,18 @@ function renderChart(id, type, data, isPie) {
 function fillTable(id, rows) {
   const tbody = document.querySelector(`#${id}`);
   const linkSubreddits = id === "subTable";
+  // Top IPs leads with "Country of origin" (resolved offline by the backend via
+  // geoip-lite), then IP, then the request count - PreYem
+  const withCountry = id === "ipTable";
   tbody.innerHTML = rows.length
     ? rows
-        .map(
-          (r) => `<tr><td>${linkSubreddits ? subredditCell(r.name) : escape(r.name)}</td><td class="count">${r.count}</td></tr>`,
+        .map((r) =>
+          withCountry
+            ? `<tr><td>${escape(r.country ?? "")}</td><td>${escape(r.name)}</td><td class="count">${r.count}</td></tr>`
+            : `<tr><td>${linkSubreddits ? subredditCell(r.name) : escape(r.name)}</td><td class="count">${r.count}</td></tr>`,
         )
         .join("")
-    : '<tr><td class="empty" colspan="2">No data</td></tr>';
+    : `<tr><td class="empty" colspan="${withCountry ? 3 : 2}">No data</td></tr>`;
 }
 
 function statusClass(status) {
@@ -279,7 +325,7 @@ document.querySelectorAll(".range-btn").forEach((btn) => {
     document.querySelectorAll(".range-btn").forEach((b) => b.classList.remove("active"));
     btn.classList.add("active");
     currentRange = btn.dataset.range;
-    if (lastStats) renderUsage(lastStats);
+    renderUsage(lastEntries);
   });
 });
 

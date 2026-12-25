@@ -2,6 +2,7 @@ import fs from "fs";
 import path from "path";
 import crypto from "crypto";
 import type { Request } from "express";
+import { countryOf } from "./geo";
 
 // Augmentation must be in an ambient context (no top-level import) to apply
 // globally; otherwise only this file's `Request` sees the extra field - PreYem
@@ -175,7 +176,7 @@ export interface StatsData {
   byProvider: Record<string, number>;
   topSubreddits: { name: string; count: number }[];
   topAuthors: { name: string; count: number }[];
-  topIps: { name: string; count: number }[];
+  topIps: { name: string; count: number; country: string }[];
   topUserAgents: { name: string; count: number }[];
   totalWords: number;
   avgWords: number;
@@ -257,7 +258,8 @@ export function getStats(): StatsData {
     byProvider: Object.fromEntries(providerCounts),
     topSubreddits: topN(subredditCounts, 10),
     topAuthors: topN(authorCounts, 10),
-    topIps: topN(ipCounts, 10),
+    // Country resolved offline from the IP via geo.ts (geoip-lite) - PreYem
+    topIps: topN(ipCounts, 10).map((r) => ({ name: r.name, count: r.count, country: countryOf(r.name) })),
     topUserAgents: topN(uaCounts, 10),
     totalWords,
     avgWords: entries.length ? Math.round(totalWords / entries.length) : 0,
