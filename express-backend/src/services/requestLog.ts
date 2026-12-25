@@ -43,7 +43,7 @@ export interface RequestLogEntry {
 const dataDir = path.join(process.cwd(), "data");
 const filePath = path.join(dataDir, "request-log.json");
 
-interface DailyCounters {
+export interface DailyCounters {
   day: string;
   server: number;
   perIp: Record<string, number>;
@@ -160,6 +160,16 @@ export function clearLog(): Promise<void> {
   return runAtomic((data) => {
     // Daily quota counters are intentionally left untouched - PreYem
     data.entries = [];
+  });
+}
+
+// Replace the whole log from an uploaded file. dailyCounters is only applied
+// when a well-formed object is passed, otherwise the existing quota counters
+// are preserved - PreYem
+export function replaceLog(entries: RequestLogEntry[], dailyCounters?: DailyCounters): Promise<void> {
+  return runAtomic((data) => {
+    data.entries = entries.slice(-MAX_ENTRIES);
+    if (dailyCounters) data.dailyCounters = dailyCounters;
   });
 }
 

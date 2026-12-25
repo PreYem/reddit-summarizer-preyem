@@ -320,6 +320,33 @@ document.getElementById("clearBtn").addEventListener("click", async () => {
     console.error(e);
   }
 });
+// Swap the whole log from a JSON file uploaded in the browser (Render's free
+// tier has no filesystem access, so this replaces the manual data/ edit) - PreYem
+document.getElementById("uploadInput").addEventListener("change", async (event) => {
+  const input = event.target;
+  const file = input.files && input.files[0];
+  if (!file) return;
+  if (!confirm(`Replace the entire request log with "${file.name}"?`)) {
+    input.value = "";
+    return;
+  }
+  try {
+    const text = await file.text();
+    const res = await fetch(`/summary-logs/upload?key=${encodeURIComponent(key)}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: text,
+    });
+    if (!res.ok) throw new Error(res.status === 403 ? "Forbidden - pass ?key=... in the URL" : `HTTP ${res.status}`);
+    const data = await res.json();
+    await refresh();
+    alert(`Request log replaced (${data.count} entries).`);
+  } catch (e) {
+    alert(`Upload failed: ${e.message}`);
+  } finally {
+    input.value = "";
+  }
+});
 document.querySelectorAll(".range-btn").forEach((btn) => {
   btn.addEventListener("click", () => {
     document.querySelectorAll(".range-btn").forEach((b) => b.classList.remove("active"));

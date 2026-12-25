@@ -18,8 +18,11 @@ import {
   incrementDailyCounts,
   decrementDailyCounts,
   clearLog,
+  replaceLog,
+  MAX_ENTRIES,
   clientIp,
 } from "./services/requestLog";
+import type { RequestLogEntry, DailyCounters } from "./services/requestLog";
 import { countryOf } from "./services/geo";
 
 initRequestLog();
@@ -71,7 +74,13 @@ const limiter = rateLimit({
 });
 
 app.use(cors());
-app.use(express.json({ limit: "200kb" }));
+// The 200kb cap protects the /summarize API. The log-upload endpoint swaps in a
+// full 500-entry log (~400kb), so it is skipped here and gets its own larger
+// parser on the route below - PreYem
+app.use((request, response, next) => {
+  if (request.path === "/summary-logs/upload") return next();
+  express.json({ limit: "200kb" })(request, response, next);
+});
 
 const logViewKey = process.env.LOG_VIEW_KEY ?? "";
 
@@ -212,6 +221,50 @@ app.delete("/summary-logs", async (request, response) => {
   } catch (err) {
     console.error("[RequestLog] Failed to clear log:", err);
     response.status(500).json({ serverError: "Failed to clear log" });
+  }
+});
+
+// Replace the whole request log from an uploaded JSON file. Render's free tier
+// has no writable filesystem, so swapping the log from the browser is the manual
+// route instead of dropping the file into data/ by hand - PreYem
+app.post("/summary-logs/upload", express.json({ limit: "1mb" }), async (request, response) => {
+  if (!checkLogViewKey(request)) {
+    return response.status(403).json({ serverError: "Oi bruv, you got a loicense for that endpoint or wot?" });
+  }
+  // Accept the full request-log.json shape, an { entries } object, or a bare
+  // entries array - PreYem
+  const body = request.body as unknown;
+  let entriesRaw: unknown[] | null = null;
+  let countersInput: unknown = undefined;
+  if (Array.isArray(body)) {
+    entriesRaw = body;
+  } else if (body !== null && typeof body === "object" && Array.isArray((body as { entries?: unknown }).entries)) {
+    entriesRaw = (body as { entries: unknown[] }).entries;
+    countersInput = (body as { dailyCounters?: unknown }).dailyCounters;
+  }
+  if (!entriesRaw) {
+    return response.status(400).json({ serverError: "Invalid upload: expected JSON with an 'entries' array" });
+  }
+  // Keep only object entries carrying a string timestamp so a malformed file
+  // can't crash the dashboard aggregation - PreYem
+  const entries = entriesRaw
+    .filter((e) => e !== null && typeof e === "object" && typeof (e as RequestLogEntry).timestamp === "string")
+    .slice(-MAX_ENTRIES) as RequestLogEntry[];
+  // Quota counters are swapped only when the uploaded object is well-formed - PreYem
+  const dc = countersInput as DailyCounters | null | undefined;
+  const dailyCounters =
+    dc !== null && typeof dc === "object" &&
+    typeof dc.day === "string" && typeof dc.server === "number" &&
+    dc.perIp !== null && typeof dc.perIp === "object"
+      ? dc
+      : undefined;
+  try {
+    await replaceLog(entries, dailyCounters);
+    console.log(`[RequestLog] Log replaced via upload (${entries.length} entries)`);
+    response.json({ replaced: true, count: entries.length });
+  } catch (err) {
+    console.error("[RequestLog] Failed to replace log:", err);
+    response.status(500).json({ serverError: "Failed to replace log" });
   }
 });
 

@@ -104,7 +104,8 @@ body {
   box-shadow: 0 6px 18px rgba(79, 140, 255, 0.25);
 }
 
-.actions a.ghost {
+.actions a.ghost,
+.actions label.ghost {
   display: inline-flex;
   align-items: center;
   gap: 8px;
@@ -116,10 +117,12 @@ body {
   font-size: 13px;
   font-weight: 500;
   text-decoration: none;
+  cursor: pointer;
   transition: color 0.15s ease, border-color 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease;
 }
 
-.actions a.ghost:hover {
+.actions a.ghost:hover,
+.actions label.ghost:hover {
   color: #cfe0ff;
   border-color: var(--accent);
   transform: translateY(-1px);
